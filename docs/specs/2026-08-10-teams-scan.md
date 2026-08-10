@@ -55,6 +55,8 @@ often SharePoint links rather than inline bytes - noted, not fetched).
 
 ## Verified 2026-08-10
 
-`chats`, `read`, and default `search` against the live mailbox/tenant.
-Deep search wired but not yet live-exercised end-to-end (needs the
-`login --deep` admin-consent round).
+`chats`, `read`, default `search`, and deep `search` (after `login --deep`)
+all verified against the live tenant. Note: the Search API returns a
+different chatMessage shape than the chat endpoint - sender under
+`from.emailAddress.name` and the text only in the hit `summary`, not
+`body` - handled in SearchDeep.

@@ -40,10 +40,16 @@ func (c Chat) Label(selfName string) string {
 	return strings.Join(names, ", ")
 }
 
+// MessageFrom covers both shapes Graph uses: the chat endpoint nests the
+// sender under "user", the Search API under "emailAddress".
 type MessageFrom struct {
 	User *struct {
 		DisplayName string `json:"displayName"`
 	} `json:"user"`
+	EmailAddress *struct {
+		Name    string `json:"name"`
+		Address string `json:"address"`
+	} `json:"emailAddress"`
 }
 
 type ChatAttachment struct {
@@ -68,8 +74,13 @@ type ChatMessage struct {
 // SenderName returns the display name of the message author, or a placeholder
 // for system messages and unknown senders.
 func (m ChatMessage) SenderName() string {
-	if m.From != nil && m.From.User != nil && m.From.User.DisplayName != "" {
-		return m.From.User.DisplayName
+	if m.From != nil {
+		if m.From.User != nil && m.From.User.DisplayName != "" {
+			return m.From.User.DisplayName
+		}
+		if m.From.EmailAddress != nil && m.From.EmailAddress.Name != "" {
+			return m.From.EmailAddress.Name
+		}
 	}
 	if m.MessageType != "" && m.MessageType != "message" {
 		return "(system)"
@@ -202,6 +213,7 @@ func (c *Client) SearchDeep(query string, maxN int) ([]SearchHit, error) {
 		Value []struct {
 			HitsContainers []struct {
 				Hits []struct {
+					Summary  string `json:"summary"`
 					Resource struct {
 						ChatMessage
 						ChatID string `json:"chatId"`
@@ -217,7 +229,14 @@ func (c *Client) SearchDeep(query string, maxN int) ([]SearchHit, error) {
 	for _, v := range resp.Value {
 		for _, hc := range v.HitsContainers {
 			for _, h := range hc.Hits {
-				hits = append(hits, SearchHit{ChatID: h.Resource.ChatID, Message: h.Resource.ChatMessage})
+				m := h.Resource.ChatMessage
+				// The Search API omits the message body; its snippet lives
+				// in the hit summary. Use it as the displayed text.
+				if strings.TrimSpace(m.Body.Content) == "" {
+					m.Body.ContentType = "text"
+					m.Body.Content = strings.TrimSpace(h.Summary)
+				}
+				hits = append(hits, SearchHit{ChatID: h.Resource.ChatID, Message: m})
 			}
 		}
 	}
