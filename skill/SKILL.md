@@ -1,0 +1,62 @@
+---
+name: teams-scan
+description: Read and search the user's Microsoft Teams chats via the teams-scan CLI. Use when asked to check Teams chats, find a conversation, read a chat, or search chat messages.
+---
+
+<!--
+Claude Code skill for teams-scan. Copy this directory to
+~/.claude/skills/teams-scan/ and personalize the description with the
+user's name/account if desired.
+-->
+
+# teams-scan - on-demand Microsoft Teams chat access via Graph
+
+A read-only CLI (`teams-scan`, expected on PATH) that queries Teams chats
+live. Nothing is stored locally unless `--save` is passed.
+
+## Ground rules
+
+- **Stdout first.** Print results into the session; use `--save DIR` only
+  when the user explicitly wants a transcript kept.
+- Chat ids look like `19:...@thread.v2` or `19:...@unq.gbl.spaces` - long,
+  always quote them.
+- Read-only: the tool cannot send, edit, or react to messages.
+
+## Commands
+
+```bash
+teams-scan chats [--max N]
+    # recent chats: "N. [date] (type) label" + id line
+    # type = oneOnOne | group | meeting. 1:1s labelled by the other person.
+
+teams-scan read [--save DIR] [--max N] "CHAT-ID"
+    # chat messages, chronological, as a markdown transcript
+
+teams-scan search [--deep] [--max N] "query"
+    # default: local scan of recent messages of recent chats (Chat.Read only,
+    #   limited reach). Prints "N. [date] sender: text" + chat id.
+    # --deep: server-side full-history search; needs deep search enabled once
+    #   via `teams-scan login --deep` (broader permission, may need admin).
+
+teams-scan chats | status | login | setup
+```
+
+All read commands accept `--json`.
+
+## Typical flows
+
+- "Check my Teams chats" → `teams-scan chats`, summarize; offer `read` for any.
+- "What did I discuss with X" → `teams-scan chats` to find the id, then
+  `teams-scan read "<id>"`.
+- "Search my chats for X" → `teams-scan search "X"`. If the user needs full
+  history and hits are missing, mention `--deep` (and that it needs a
+  one-time `login --deep`).
+- "Save that conversation" → `teams-scan read --save DIR "<id>"`.
+
+## Troubleshooting
+
+- `no session` / refresh failure → run `teams-scan login`, relay the URL +
+  code, wait. Sessions then last ~90 days.
+- `deep search is not enabled` → run `teams-scan login --deep` once.
+- Default search only sees recent messages of recent chats; for older
+  material use `--deep` (once enabled) or `read` the specific chat.
