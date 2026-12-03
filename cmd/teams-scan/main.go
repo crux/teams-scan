@@ -24,19 +24,24 @@ commands:
   setup                   one-time setup: create the Entra app and sign in
   login                   sign in via device code (one-time; tokens cached)
   status                  show config, session, and signed-in user
-  chats   [flags]         list your recent chats (metadata)
-  read    [flags] <id>    read a chat's messages as a transcript
-  search  [flags] <query> search your chat messages
+  chats    [flags]           list your recent chats (metadata)
+  read     [flags] <id>      read a chat's messages as a transcript
+  search   [flags] <query>   search your chat messages
+  presence [flags] [user...] online status snapshot of colleagues
 
-flags (chats):  --max N  --json
-flags (read):   --max N  --save DIR  --json
-flags (search): --max N  --deep  --json
-flags (login):  --deep
+flags (chats):    --max N  --json
+flags (read):     --max N  --save DIR  --json
+flags (search):   --max N  --deep  --json
+flags (presence): --chat ID | --org | <mail|id> ...   --json
+flags (login):    --deep  --presence
 
 By default search scans recent messages of your recent chats (needs only
 Chat.Read). --deep uses the server-side Search API over your full history,
 which needs the broader ChannelMessage.Read.All permission - enable it once
 with "teams-scan login --deep".
+
+presence shows users of your own organization only; external chat members
+are skipped. Enable it once with "teams-scan login --presence".
 
 Flags come before positional arguments.`)
 }
@@ -47,12 +52,13 @@ func main() {
 		os.Exit(2)
 	}
 	cmds := map[string]func([]string) error{
-		"setup":  cmdSetup,
-		"login":  cmdLogin,
-		"status": func([]string) error { return cmdStatus() },
-		"chats":  cmdChats,
-		"read":   cmdRead,
-		"search": cmdSearch,
+		"setup":    cmdSetup,
+		"login":    cmdLogin,
+		"status":   func([]string) error { return cmdStatus() },
+		"chats":    cmdChats,
+		"read":     cmdRead,
+		"search":   cmdSearch,
+		"presence": cmdPresence,
 	}
 	cmd, ok := cmds[os.Args[1]]
 	if !ok {
@@ -146,19 +152,30 @@ func cmdSetup(args []string) error {
 func cmdLogin(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
 	deep := fs.Bool("deep", false, "also request ChannelMessage.Read.All for server-side `search --deep`")
+	presence := fs.Bool("presence", false, "also request Presence.Read.All + User.ReadBasic.All for `presence`")
 	fs.Parse(args)
 	auth, err := msauth.Load()
 	if err != nil {
 		return err
 	}
+	if !*deep && !*presence {
+		return auth.Login(os.Stdout)
+	}
 	if *deep {
-		fmt.Println("Enabling deep search: this sign-in will request the broader")
-		fmt.Println("ChannelMessage.Read.All permission (may need admin approval).")
+		fmt.Println("Enabling deep search: requests the broader ChannelMessage.Read.All")
+		fmt.Println("permission (may need admin approval).")
 		if err := auth.SetDeepSearch(true); err != nil {
 			return err
 		}
 	}
-	return auth.Login(os.Stdout)
+	if *presence {
+		fmt.Println("Enabling presence: requests Presence.Read.All and User.ReadBasic.All")
+		fmt.Println("(status and basic profile of users in your organization).")
+		if err := auth.SetPresence(true); err != nil {
+			return err
+		}
+	}
+	return auth.Upgrade(os.Stdout)
 }
 
 func cmdStatus() error {
@@ -286,4 +303,113 @@ func cmdSearch(args []string) error {
 	}
 	render.SearchHits(os.Stdout, hits)
 	return nil
+}
+
+func cmdPresence(args []string) error {
+	fs := flag.NewFlagSet("presence", flag.ExitOnError)
+	chatID := fs.String("chat", "", "members of this chat (internal members only)")
+	org := fs.Bool("org", false, "everyone in your organization")
+	asJSON := fs.Bool("json", false, "raw JSON output")
+	fs.Parse(args)
+
+	modes := 0
+	for _, set := range []bool{*chatID != "", *org, fs.NArg() > 0} {
+		if set {
+			modes++
+		}
+	}
+	if modes != 1 {
+		return fmt.Errorf("usage: teams-scan presence (--chat <chat-id> | --org | <mail|id> ...)")
+	}
+
+	auth, err := msauth.Load()
+	if err != nil {
+		return err
+	}
+	if !auth.Config().Presence {
+		return fmt.Errorf("presence is not enabled - run `teams-scan login --presence` once " +
+			"to grant the permission, then retry")
+	}
+	c := graph.New(auth)
+
+	var people []graph.Person
+	footer := ""
+	switch {
+	case *chatID != "":
+		chat, err := c.GetChat(*chatID)
+		if err != nil {
+			return err
+		}
+		tenant := auth.Config().TenantID
+		skipped := 0
+		for _, m := range chat.Members {
+			// Graph reports external users as "Offline" instead of failing,
+			// so external members are skipped rather than shown wrongly.
+			if m.UserID == "" || m.TenantID != tenant {
+				skipped++
+				continue
+			}
+			people = append(people, graph.Person{ID: m.UserID, Name: m.DisplayName, Mail: m.Email})
+		}
+		if skipped > 0 {
+			footer = fmt.Sprintf("%d external member(s) skipped - presence covers your organization only", skipped)
+		}
+	case *org:
+		users, err := c.Users()
+		if err != nil {
+			return err
+		}
+		for _, u := range users {
+			people = append(people, graph.Person{ID: u.ID, Name: u.DisplayName, Mail: u.Mail})
+		}
+	default:
+		for _, key := range fs.Args() {
+			u, err := c.LookupUser(key)
+			if err != nil {
+				return fmt.Errorf("user %q: %w", key, err)
+			}
+			people = append(people, graph.Person{ID: u.ID, Name: u.DisplayName, Mail: u.Mail})
+		}
+	}
+
+	people = dedupePeople(people)
+	ids := make([]string, len(people))
+	for i, p := range people {
+		ids[i] = p.ID
+	}
+	presences, err := c.Presences(ids)
+	if err != nil {
+		return err
+	}
+	for i := range people {
+		p, ok := presences[people[i].ID]
+		if !ok {
+			p = graph.Presence{ID: people[i].ID, Availability: "PresenceUnknown"}
+		}
+		people[i].Presence = p
+	}
+	render.SortPeople(people)
+
+	if *asJSON {
+		return printJSON(people)
+	}
+	render.Presence(os.Stdout, people)
+	if footer != "" {
+		fmt.Println(footer)
+	}
+	return nil
+}
+
+// dedupePeople drops repeated user ids, keeping the first occurrence.
+func dedupePeople(people []graph.Person) []graph.Person {
+	seen := map[string]bool{}
+	out := people[:0]
+	for _, p := range people {
+		if seen[p.ID] {
+			continue
+		}
+		seen[p.ID] = true
+		out = append(out, p)
+	}
+	return out
 }

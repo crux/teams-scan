@@ -18,6 +18,9 @@ teams-scan status                      config, session, signed-in account
 teams-scan chats [--max N]             list your recent chats (type, label, id)
 teams-scan read [--save DIR] <chat-id> a chat's messages as a chronological transcript
 teams-scan search [--deep] <query>     search your chat messages
+teams-scan presence <mail|id> ...      status snapshot of colleagues
+teams-scan presence --chat <chat-id>   status of the internal members of one chat
+teams-scan presence --org              status of everyone in your organization
 ```
 
 All read commands accept `--json`.
@@ -32,6 +35,21 @@ All read commands accept `--json`.
   search behind the broad `ChannelMessage.Read.All` permission, so it is
   opt-in: run `teams-scan login --deep` once (may require admin approval)
   to grant it, then `--deep` works.
+
+### Presence: a status snapshot
+
+`teams-scan presence` shows the Teams status of colleagues at the moment
+you run it. Each line shows the name, the availability (Available, Busy,
+Away, Offline, ...) and the activity when it adds information. The list
+starts with the most reachable people.
+
+- Presence covers users of your own organization only. For external
+  users, Graph returns "Offline" instead of an error. Thus
+  `presence --chat` skips external members and reports how many it
+  skipped.
+- Presence is opt-in. Run `teams-scan login --presence` once. It adds
+  `Presence.Read.All` and `User.ReadBasic.All`. If you already gave
+  consent, the session updates without a new sign-in.
 
 ## Setup
 
@@ -56,8 +74,9 @@ registrations* → *New registration*:
 - Name e.g. `teams-scan`; single tenant; no redirect URI needed.
 - *Authentication* → enable **Allow public client flows**.
 - *API permissions* → *Microsoft Graph* → *Delegated* → add `Chat.Read`
-  (`User.Read` and `offline_access` come in at sign-in). For deep search
-  additionally add `ChannelMessage.Read.All` and grant admin consent.
+  (`User.Read` and `offline_access` come in at sign-in). For deep search,
+  also add `ChannelMessage.Read.All` and grant admin consent. For
+  presence, also add `Presence.Read.All` and `User.ReadBasic.All`.
 
 Then:
 
@@ -72,6 +91,11 @@ teams-scan setup --client-id <application id> --tenant-id <directory id>
 - Deep search is strictly opt-in because `ChannelMessage.Read.All` is a
   much broader, admin-consented permission. If you never enable it, the
   token can never carry it.
+- Presence is opt-in for the same reason. Its two scopes read the status
+  and the basic profile of all users in the organization.
+- Sessions: a tenant with an MFA sign-in-frequency policy ends the
+  session when the MFA expires (`AADSTS50078`). Run `teams-scan login`
+  again. The login keeps the opt-in scopes from the config.
 - Revocation: delete `~/.teams-scan/token.json`; revoke the user's
   sessions or delete the app registration tenant-side.
 

@@ -1,6 +1,6 @@
 ---
 name: teams-scan
-description: Read and search the user's Microsoft Teams chats via the teams-scan CLI. Use when asked to check Teams chats, find a conversation, read a chat, or search chat messages.
+description: Read and search the user's Microsoft Teams chats and check colleagues' online status via the teams-scan CLI. Use when asked to check Teams chats, find a conversation, read a chat, search chat messages, or whether someone is online, available, or busy.
 ---
 
 <!--
@@ -38,6 +38,14 @@ teams-scan search [--deep] [--max N] "query"
     # --deep: server-side full-history search; needs deep search enabled once
     #   via `teams-scan login --deep` (broader permission, may need admin).
 
+teams-scan presence "MAIL-or-ID" ...      # named colleagues
+teams-scan presence --chat "CHAT-ID"      # internal members of one chat
+teams-scan presence --org                 # everyone in the organization
+    # status snapshot: "name  availability  [activity, out of office]",
+    # most reachable first. Own organization only - external chat members
+    # are skipped (Graph would report them falsely as Offline).
+    # Needs presence enabled once via `teams-scan login --presence`.
+
 teams-scan chats | status | login | setup
 ```
 
@@ -52,11 +60,17 @@ All read commands accept `--json`.
   history and hits are missing, mention `--deep` (and that it needs a
   one-time `login --deep`).
 - "Save that conversation" → `teams-scan read --save DIR "<id>"`.
+- "Is X online?" → `teams-scan presence "x@company"`. If only a name is
+  known, find the address via `teams-scan presence --org --json` first.
+- "Who from that chat is around?" → `teams-scan presence --chat "<id>"`.
 
 ## Troubleshooting
 
 - `no session` / refresh failure → run `teams-scan login`, relay the URL +
-  code, wait. Sessions then last ~90 days.
+  code at once, wait. The code expires after 15 minutes.
+- `AADSTS50078` (MFA expired) → the tenant's MFA policy ended the session;
+  run `teams-scan login` again. Opt-in scopes stay enabled.
 - `deep search is not enabled` → run `teams-scan login --deep` once.
+- `presence is not enabled` → run `teams-scan login --presence` once.
 - Default search only sees recent messages of recent chats; for older
   material use `--deep` (once enabled) or `read` the specific chat.

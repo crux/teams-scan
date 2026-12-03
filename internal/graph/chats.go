@@ -11,6 +11,9 @@ import (
 
 type ChatMember struct {
 	DisplayName string `json:"displayName"`
+	UserID      string `json:"userId"`
+	TenantID    string `json:"tenantId"`
+	Email       string `json:"email"`
 }
 
 type Chat struct {

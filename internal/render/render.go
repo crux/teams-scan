@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/crux/teams-scan/internal/graph"
 )
@@ -81,6 +83,56 @@ func SearchHits(w io.Writer, hits []graph.SearchHit) {
 		if h.ChatID != "" {
 			fmt.Fprintf(w, "    chat: %s\n", h.ChatID)
 		}
+	}
+}
+
+// availabilityOrder ranks statuses from most to least reachable.
+var availabilityOrder = map[string]int{
+	"Available": 0, "AvailableIdle": 1, "Busy": 2, "BusyIdle": 3,
+	"DoNotDisturb": 4, "BeRightBack": 5, "Away": 6, "Offline": 7,
+	"PresenceUnknown": 8,
+}
+
+// SortPeople orders people by reachability, then by name.
+func SortPeople(people []graph.Person) {
+	rank := func(p graph.Person) int {
+		if r, ok := availabilityOrder[p.Presence.Availability]; ok {
+			return r
+		}
+		return len(availabilityOrder)
+	}
+	sort.SliceStable(people, func(i, j int) bool {
+		ri, rj := rank(people[i]), rank(people[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return people[i].Name < people[j].Name
+	})
+}
+
+// Presence prints one line per person: name, availability, and the activity
+// only where it adds information (plus an out-of-office note).
+func Presence(w io.Writer, people []graph.Person) {
+	if len(people) == 0 {
+		fmt.Fprintln(w, "no people")
+		return
+	}
+	width := 0
+	for _, p := range people {
+		width = max(width, utf8.RuneCountInString(p.Name))
+	}
+	width = min(width, 32)
+	for _, p := range people {
+		var extra []string
+		if a := p.Presence.Activity; a != "" && a != p.Presence.Availability {
+			extra = append(extra, a)
+		}
+		if p.Presence.IsOutOfOffice() {
+			extra = append(extra, "out of office")
+		}
+		line := fmt.Sprintf("%-*s  %-15s %s", width, p.Name,
+			p.Presence.Availability, strings.Join(extra, ", "))
+		fmt.Fprintln(w, strings.TrimRight(line, " "))
 	}
 }
 

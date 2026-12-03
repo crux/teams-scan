@@ -23,6 +23,12 @@ const baseScopes = "openid profile offline_access " +
 // permission. Opt-in only.
 const deepScope = "https://graph.microsoft.com/ChannelMessage.Read.All"
 
+// presenceScopes enable the presence snapshot: reading presence of users in
+// the organization, plus basic profiles to resolve names and mail addresses.
+// Opt-in only.
+const presenceScopes = "https://graph.microsoft.com/Presence.Read.All " +
+	"https://graph.microsoft.com/User.ReadBasic.All"
+
 // Config identifies the app registration and tenant. Written by setup,
 // read from ~/.teams-scan/config.json.
 type Config struct {
@@ -32,13 +38,20 @@ type Config struct {
 	// DeepSearch, when true, adds the ChannelMessage.Read.All scope to
 	// sign-ins so `search --deep` (server-side) works.
 	DeepSearch bool `json:"deep_search,omitempty"`
+	// Presence, when true, adds the presence scopes to sign-ins so
+	// `presence` works.
+	Presence bool `json:"presence,omitempty"`
 }
 
 func (c Config) scopes() string {
+	s := baseScopes
 	if c.DeepSearch {
-		return baseScopes + " " + deepScope
+		s += " " + deepScope
 	}
-	return baseScopes
+	if c.Presence {
+		s += " " + presenceScopes
+	}
+	return s
 }
 
 type tokenCache struct {
@@ -100,6 +113,34 @@ func (a *Auth) Config() Config { return a.cfg }
 func (a *Auth) SetDeepSearch(v bool) error {
 	a.cfg.DeepSearch = v
 	return WriteConfig(a.cfg)
+}
+
+// SetPresence records whether the presence snapshot is enabled and persists
+// it to the config file.
+func (a *Auth) SetPresence(v bool) error {
+	a.cfg.Presence = v
+	return WriteConfig(a.cfg)
+}
+
+// Upgrade applies a changed scope set to the session. It first tries a
+// silent refresh, which succeeds when the user already consented to the
+// scopes. Otherwise it falls back to an interactive device-code sign-in.
+func (a *Auth) Upgrade(w io.Writer) error {
+	if a.cache.RefreshToken != "" {
+		form := url.Values{
+			"client_id":     {a.cfg.ClientID},
+			"grant_type":    {"refresh_token"},
+			"refresh_token": {a.cache.RefreshToken},
+			"scope":         {a.cfg.scopes()},
+		}
+		_, err := a.tokenRequest(form)
+		if err == nil {
+			fmt.Fprintln(w, "Session updated without sign-in (consent already in place).")
+			return nil
+		}
+		fmt.Fprintf(w, "Silent update not possible (%v) - signing in.\n", err)
+	}
+	return a.Login(w)
 }
 
 // HasSession reports whether a refresh token is cached.
