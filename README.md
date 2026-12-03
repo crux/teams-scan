@@ -51,10 +51,46 @@ starts with the most reachable people.
   `Presence.Read.All` and `User.ReadBasic.All`. If you already gave
   consent, the session updates without a new sign-in.
 
+## Install
+
+### macOS - Homebrew (recommended)
+
+```sh
+brew install crux/tap/teams-scan
+```
+
+### Go (every platform)
+
+```sh
+go install github.com/crux/teams-scan/cmd/teams-scan@latest
+```
+
+`@main` installs the newest commit instead of the newest release. Such a
+build reports a Go pseudo-version (`teams-scan --version`). If the shell
+does not find `teams-scan` afterwards, add `$(go env GOPATH)/bin` to your
+PATH.
+
+### Direct download
+
+Download the archive for your system from the
+[releases page](https://github.com/crux/teams-scan/releases). Each
+archive has a `.sha256` file next to it. It shows that the download is
+complete. It does not prove where the file comes from.
+
+## Platform support
+
+Releases ship macOS archives, for Apple Silicon and Intel.
+
+**Linux and Windows: not released yet.** The code is pure Go, without
+CGO and without platform-specific calls, so both build and are expected
+to work. They are not tested on real hardware, so no archives ship for
+them. Install with `go install` there. On Windows, note that
+`~/.teams-scan/token.json` relies on the permissions of your user
+profile; the Unix mode `0600` has no effect on that system.
+
 ## Setup
 
 ```
-go install github.com/crux/teams-scan/cmd/teams-scan@latest
 teams-scan setup
 ```
 
@@ -84,6 +120,13 @@ Then:
 teams-scan setup --client-id <application id> --tenant-id <directory id>
 ```
 
+## Claude Code integration
+
+`skill/SKILL.md` teaches Claude Code the commands and conventions. Copy
+it to `~/.claude/skills/teams-scan/SKILL.md`. Personalize the
+description with your account if you like. Then "check my Teams chats"
+works in any session.
+
 ## Security model
 
 - Delegated `Chat.Read` only by default: the cached token cannot exceed
@@ -106,3 +149,42 @@ teams-scan setup --client-id <application id> --tenant-id <directory id>
 - Transcripts render chronologically; 1:1 chats are labelled by the other
   participant, group/meeting chats by their topic.
 - Throttling (429/503) is honored via `Retry-After`.
+
+## Development
+
+`make` is the entry point. `make help` lists the targets.
+
+```sh
+make build     # bin/teams-scan for this machine
+make install   # the dev build into $(go env GOPATH)/bin
+make check     # go vet, go test, gofmt check - what CI runs
+```
+
+A dev build reports a Go pseudo-version, so `teams-scan --version` shows
+the release it builds on, the commit, and `+dirty` for uncommitted
+changes.
+
+When Homebrew installed the release as well, its copy usually comes
+first in PATH. `which -a teams-scan` shows the order.
+`brew unlink teams-scan` lets the dev build win; `brew link teams-scan`
+switches back.
+
+## Releasing
+
+For maintainers. Releases come only from CI.
+
+1. Commit and push to `main`.
+2. Run `make release VERSION=x.y.z`. The target checks the repo, creates
+   the tag `vx.y.z` and pushes it.
+3. The `Release` workflow builds the macOS archives, creates the GitHub
+   release with notes from the commit log, and updates the Homebrew tap.
+
+Secrets: `HOMEBREW_TAP_TOKEN` - a fine-grained token with Contents read
+and write on `crux/homebrew-tap` only; expires 2027-01-30.
+
+The moving parts: `Makefile`, `release.env`, `scripts/`,
+`.github/workflows/`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

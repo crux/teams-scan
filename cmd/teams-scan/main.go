@@ -28,6 +28,7 @@ commands:
   read     [flags] <id>      read a chat's messages as a transcript
   search   [flags] <query>   search your chat messages
   presence [flags] [user...] online status snapshot of colleagues
+  version                    print the version (also --version)
 
 flags (chats):    --max N  --json
 flags (read):     --max N  --save DIR  --json
@@ -50,6 +51,11 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "--version", "-version", "version":
+		fmt.Println(versionString())
+		return
 	}
 	cmds := map[string]func([]string) error{
 		"setup":    cmdSetup,

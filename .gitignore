@@ -1,2 +1,4 @@
 /teams-scan
 .DS_Store
+/bin/
+/dist/
