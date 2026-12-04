@@ -30,6 +30,14 @@ func New(auth TokenSource) *Client {
 	return &Client{Auth: auth}
 }
 
+// invalidate drops the cached access token if the token source supports
+// it, so the next request refreshes the token.
+func (c *Client) invalidate() {
+	if inv, ok := c.Auth.(interface{ Invalidate() }); ok {
+		inv.Invalidate()
+	}
+}
+
 // GetRaw fetches base+path (or an absolute URL, e.g. an @odata.nextLink)
 // and returns the response body bytes.
 func (c *Client) GetRaw(path string) ([]byte, error) {
@@ -72,7 +80,8 @@ func (c *Client) GetRaw(path string) ([]byte, error) {
 			}
 			time.Sleep(wait)
 		case resp.StatusCode == http.StatusUnauthorized && attempt == 0:
-			continue // Token() refreshes when the cached token has expired
+			c.invalidate() // force a refresh; a refused refresh means login required
+			continue
 		default:
 			return nil, fmt.Errorf("GET %s: HTTP %d: %s", path, resp.StatusCode, truncate(body, 300))
 		}
@@ -135,6 +144,7 @@ func (c *Client) PostJSON(path string, in, v any) error {
 			}
 			time.Sleep(wait)
 		case resp.StatusCode == http.StatusUnauthorized && attempt == 0:
+			c.invalidate() // force a refresh; a refused refresh means login required
 			continue
 		default:
 			return fmt.Errorf("POST %s: HTTP %d: %s", path, resp.StatusCode, truncate(body, 300))

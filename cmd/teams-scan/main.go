@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -36,7 +37,7 @@ commands:
 flags (chats):    --max N  --json
 flags (read):     --max N  --save DIR  --json  [--team NAME|ID]
 flags (search):   --max N  --deep  --json
-flags (presence): --chat ID | --org | <mail|id> ...   --json
+flags (presence): --chat ID | --org | <mail|id> ...   --json | --ndjson
 flags (teams):    --json
 flags (channels): --json
 flags (login):    --deep  --presence  --teams
@@ -52,6 +53,10 @@ Opt-in features, each enabled once with a login flag:
   --teams     teams, channels, read --team (Team.ReadBasic.All,
               Channel.ReadBasic.All, ChannelMessage.Read.All)
 By default search scans recent messages of your recent chats (Chat.Read).
+
+Exit codes: 0 success, 1 error, 2 usage, 3 a person must act - run
+"teams-scan login" (session missing or expired, e.g. MFA) or
+"teams-scan setup" (no config).
 
 Flags come before positional arguments.`)
 }
@@ -84,8 +89,19 @@ func main() {
 	}
 	if err := cmd(os.Args[2:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// Exit codes: 0 success, 1 error (network, Graph, input), 2 usage,
+// 3 a person must act: run `teams-scan login` or `teams-scan setup`.
+// Unattended callers use 3 to tell an expired session from a transient
+// error.
+func exitCode(err error) int {
+	if errors.Is(err, msauth.ErrLoginRequired) || errors.Is(err, msauth.ErrSetupRequired) {
+		return 3
+	}
+	return 1
 }
 
 func client() (*graph.Client, error) {
@@ -340,7 +356,11 @@ func cmdPresence(args []string) error {
 	chatID := fs.String("chat", "", "members of this chat (internal members only)")
 	org := fs.Bool("org", false, "everyone in your organization")
 	asJSON := fs.Bool("json", false, "raw JSON output")
+	ndjson := fs.Bool("ndjson", false, "one JSON record per person and line, with sampled_at (for sampling)")
 	fs.Parse(args)
+	if *asJSON && *ndjson {
+		return fmt.Errorf("use either --json or --ndjson")
+	}
 
 	modes := 0
 	for _, set := range []bool{*chatID != "", *org, fs.NArg() > 0} {
@@ -407,6 +427,7 @@ func cmdPresence(args []string) error {
 	for i, p := range people {
 		ids[i] = p.ID
 	}
+	sampledAt := time.Now().UTC().Format(time.RFC3339) // one value for the whole run
 	presences, err := c.Presences(ids)
 	if err != nil {
 		return err
@@ -420,12 +441,51 @@ func cmdPresence(args []string) error {
 	}
 	render.SortPeople(people)
 
+	if *ndjson {
+		// The footer goes to stderr, so stdout stays pure NDJSON.
+		if footer != "" {
+			fmt.Fprintln(os.Stderr, footer)
+		}
+		return writePresenceNDJSON(people, sampledAt)
+	}
 	if *asJSON {
 		return printJSON(people)
 	}
 	render.Presence(os.Stdout, people)
 	if footer != "" {
 		fmt.Println(footer)
+	}
+	return nil
+}
+
+// presenceRecord is one NDJSON line of `presence --ndjson`: a flat,
+// self-contained sample, for append-only files.
+type presenceRecord struct {
+	SampledAt    string `json:"sampled_at"`
+	ID           string `json:"id"`
+	Mail         string `json:"mail"`
+	Name         string `json:"name"`
+	Availability string `json:"availability"`
+	Activity     string `json:"activity"`
+	OutOfOffice  bool   `json:"out_of_office"`
+}
+
+func writePresenceNDJSON(people []graph.Person, sampledAt string) error {
+	enc := json.NewEncoder(os.Stdout) // Encode writes one line per value
+	enc.SetEscapeHTML(false)
+	for _, p := range people {
+		rec := presenceRecord{
+			SampledAt:    sampledAt,
+			ID:           p.ID,
+			Mail:         p.Mail,
+			Name:         p.Name,
+			Availability: p.Presence.Availability,
+			Activity:     p.Presence.Activity,
+			OutOfOffice:  p.Presence.IsOutOfOffice(),
+		}
+		if err := enc.Encode(rec); err != nil {
+			return err
+		}
 	}
 	return nil
 }

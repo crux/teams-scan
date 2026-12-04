@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -111,17 +112,30 @@ func WriteConfig(cfg Config) error {
 	return os.WriteFile(configPath(), raw, 0o600)
 }
 
+// ErrLoginRequired marks failures that only an interactive sign-in can fix:
+// no session, or a session the server refuses to renew (for example an
+// expired MFA). The CLI exits with code 3 for it.
+var ErrLoginRequired = errors.New("interactive login required")
+
+// ErrSetupRequired marks a missing or incomplete configuration. The CLI
+// exits with code 3 for it.
+var ErrSetupRequired = errors.New("setup required")
+
 func Load() (*Auth, error) {
 	raw, err := os.ReadFile(configPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: no config at %s - run `teams-scan setup`", ErrSetupRequired, configPath())
+	}
 	if err != nil {
-		return nil, fmt.Errorf("no config at %s (run `teams-scan setup` first): %w", configPath(), err)
+		return nil, fmt.Errorf("read %s: %w", configPath(), err)
 	}
 	a := &Auth{}
 	if err := json.Unmarshal(raw, &a.cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", configPath(), err)
 	}
 	if a.cfg.ClientID == "" || a.cfg.TenantID == "" {
-		return nil, fmt.Errorf("%s missing client_id or tenant_id", configPath())
+		return nil, fmt.Errorf("%w: %s misses client_id or tenant_id - run `teams-scan setup`",
+			ErrSetupRequired, configPath())
 	}
 	if raw, err := os.ReadFile(tokenPath()); err == nil {
 		_ = json.Unmarshal(raw, &a.cache) // corrupt cache just means re-login
@@ -193,7 +207,7 @@ func (a *Auth) Token() (string, error) {
 		return a.cache.AccessToken, nil
 	}
 	if a.cache.RefreshToken == "" {
-		return "", errors.New("no session — run `teams-scan login`")
+		return "", fmt.Errorf("%w: no session - run `teams-scan login`", ErrLoginRequired)
 	}
 	form := url.Values{
 		"client_id":     {a.cfg.ClientID},
@@ -203,9 +217,33 @@ func (a *Auth) Token() (string, error) {
 	}
 	tok, err := a.tokenRequest(form)
 	if err != nil {
-		return "", fmt.Errorf("session expired — run `teams-scan login` (%w)", err)
+		if needsLogin(err) {
+			return "", fmt.Errorf("%w: session expired - run `teams-scan login` (%v)", ErrLoginRequired, err)
+		}
+		return "", fmt.Errorf("token refresh failed: %w", err)
 	}
 	return tok, nil
+}
+
+// Invalidate drops the cached access token, so the next Token call
+// refreshes it. The Graph client calls it after a 401.
+func (a *Auth) Invalidate() { a.cache.AccessToken = "" }
+
+// needsLogin reports whether a token endpoint error can only be fixed by an
+// interactive sign-in. invalid_grant covers expired or revoked sessions,
+// expired MFA (AADSTS50078) and password changes. Network errors and
+// server errors do not qualify; a later retry may succeed.
+func needsLogin(err error) bool {
+	var oe *oauthError
+	if !errors.As(err, &oe) {
+		return false
+	}
+	switch oe.Code {
+	case "invalid_grant", "interaction_required", "consent_required", "login_required",
+		"invalid_client", "unauthorized_client":
+		return true
+	}
+	return false
 }
 
 // TokenResult is the outcome of a device-code flow.

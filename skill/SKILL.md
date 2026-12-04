@@ -45,6 +45,8 @@ teams-scan presence --org                 # everyone in the organization
     # most reachable first. Own organization only - external chat members
     # are skipped (Graph would report them falsely as Offline).
     # Needs presence enabled once via `teams-scan login --presence`.
+    # --ndjson: one JSON record per person and line (sampled_at, id, mail,
+    #   name, availability, activity, out_of_office), for scripts/sampling.
 
 teams-scan teams                          # teams you are a member of
 teams-scan channels ["TEAM"]              # channels of one team, or of all teams
@@ -78,6 +80,9 @@ All read commands accept `--json`.
 
 ## Troubleshooting
 
+- Exit code 3 always means a person must act: run `teams-scan login` (or
+  `teams-scan setup`, as the error line says). Exit code 1 is an ordinary
+  error; a retry can help.
 - `no session` / refresh failure → run `teams-scan login`, relay the URL +
   code at once, wait. The code expires after 15 minutes.
 - `AADSTS50078` (MFA expired) → the tenant's MFA policy ended the session;

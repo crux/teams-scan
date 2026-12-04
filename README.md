@@ -28,7 +28,8 @@ teams-scan read --team <team> <channel> a channel's posts with their reply threa
 teams-scan version                     print the version (also --version)
 ```
 
-All read commands accept `--json`.
+All read commands accept `--json`. `presence` also accepts `--ndjson`
+for sampling (see below).
 
 ### Search: local by default, deep on request
 
@@ -55,6 +56,12 @@ starts with the most reachable people.
 - Presence is opt-in. Run `teams-scan login --presence` once. It adds
   `Presence.Read.All` and `User.ReadBasic.All`. If you already gave
   consent, the session updates without a new sign-in.
+- For sampling, `--ndjson` writes one JSON object per person and line:
+  `sampled_at`, `id`, `mail`, `name`, `availability`, `activity`,
+  `out_of_office`. `sampled_at` is RFC 3339 in UTC and has the same value
+  for all lines of one run. Each line is a complete record, so a job can
+  append the output to a file. Notes such as skipped external members go
+  to stderr.
 
 ### Teams and channels
 
@@ -72,6 +79,18 @@ Teams and channels are opt-in. Run `teams-scan login --teams` once. It
 adds `Team.ReadBasic.All`, `Channel.ReadBasic.All` and
 `ChannelMessage.Read.All`. The last one is shared with deep search and
 may need admin approval.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | Error: network, Graph or input. A later retry can succeed. |
+| 2 | Unknown command. |
+| 3 | A person must act: run `teams-scan login` (no session, or the session expired, for example after an MFA sign-in frequency ran out) or `teams-scan setup` (no config). |
+
+The error line on stderr names the command to run. A scheduled job can
+use code 3 to tell an expired session from a transient error.
 
 ## Install
 
