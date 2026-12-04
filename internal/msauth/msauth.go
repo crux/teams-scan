@@ -29,6 +29,13 @@ const deepScope = "https://graph.microsoft.com/ChannelMessage.Read.All"
 const presenceScopes = "https://graph.microsoft.com/Presence.Read.All " +
 	"https://graph.microsoft.com/User.ReadBasic.All"
 
+// teamsScopes enable teams and channels: list the joined teams and their
+// channels, and read channel posts. The last scope is shared with deep
+// search. Opt-in only.
+const teamsScopes = "https://graph.microsoft.com/Team.ReadBasic.All " +
+	"https://graph.microsoft.com/Channel.ReadBasic.All " +
+	"https://graph.microsoft.com/ChannelMessage.Read.All"
+
 // Config identifies the app registration and tenant. Written by setup,
 // read from ~/.teams-scan/config.json.
 type Config struct {
@@ -41,17 +48,33 @@ type Config struct {
 	// Presence, when true, adds the presence scopes to sign-ins so
 	// `presence` works.
 	Presence bool `json:"presence,omitempty"`
+	// Teams, when true, adds the teams scopes to sign-ins so `teams`,
+	// `channels` and `read --team` work.
+	Teams bool `json:"teams,omitempty"`
 }
 
+// scopes returns the scope set for sign-ins: the base scopes plus those of
+// every enabled opt-in feature, each scope once.
 func (c Config) scopes() string {
-	s := baseScopes
+	parts := []string{baseScopes}
 	if c.DeepSearch {
-		s += " " + deepScope
+		parts = append(parts, deepScope)
 	}
 	if c.Presence {
-		s += " " + presenceScopes
+		parts = append(parts, presenceScopes)
 	}
-	return s
+	if c.Teams {
+		parts = append(parts, teamsScopes)
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range strings.Fields(strings.Join(parts, " ")) {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 type tokenCache struct {
@@ -119,6 +142,13 @@ func (a *Auth) SetDeepSearch(v bool) error {
 // it to the config file.
 func (a *Auth) SetPresence(v bool) error {
 	a.cfg.Presence = v
+	return WriteConfig(a.cfg)
+}
+
+// SetTeams records whether teams and channels are enabled and persists it
+// to the config file.
+func (a *Auth) SetTeams(v bool) error {
+	a.cfg.Teams = v
 	return WriteConfig(a.cfg)
 }
 

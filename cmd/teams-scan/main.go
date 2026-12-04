@@ -21,28 +21,37 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage: teams-scan <command> [flags] [args]
 
 commands:
-  setup                   one-time setup: create the Entra app and sign in
-  login                   sign in via device code (one-time; tokens cached)
-  status                  show config, session, and signed-in user
-  chats    [flags]           list your recent chats (metadata)
-  read     [flags] <id>      read a chat's messages as a transcript
-  search   [flags] <query>   search your chat messages
-  presence [flags] [user...] online status snapshot of colleagues
-  version                    print the version (also --version)
+  setup                       one-time setup: create the Entra app and sign in
+  login    [flags]            sign in via device code (tokens cached)
+  status                      show config, session, and signed-in user
+  chats    [flags]            list your recent chats (metadata)
+  read     [flags] <id>       read a chat's messages as a transcript
+  read     --team T <channel> read a team channel's posts with their replies
+  search   [flags] <query>    search your chat messages
+  presence [flags] [user...]  online status snapshot of colleagues
+  teams    [flags]            list the teams you are a member of
+  channels [flags] [team]     list the channels of one team, or of all teams
+  version                     print the version (also --version)
 
 flags (chats):    --max N  --json
-flags (read):     --max N  --save DIR  --json
+flags (read):     --max N  --save DIR  --json  [--team NAME|ID]
 flags (search):   --max N  --deep  --json
 flags (presence): --chat ID | --org | <mail|id> ...   --json
-flags (login):    --deep  --presence
+flags (teams):    --json
+flags (channels): --json
+flags (login):    --deep  --presence  --teams
 
-By default search scans recent messages of your recent chats (needs only
-Chat.Read). --deep uses the server-side Search API over your full history,
-which needs the broader ChannelMessage.Read.All permission - enable it once
-with "teams-scan login --deep".
+Teams and channels can be given by name (case-insensitive, an unambiguous
+prefix is enough) or by id.
 
-presence shows users of your own organization only; external chat members
-are skipped. Enable it once with "teams-scan login --presence".
+Opt-in features, each enabled once with a login flag:
+  --deep      search --deep: server-side search over your full history
+              (ChannelMessage.Read.All, may need admin approval)
+  --presence  presence: own organization only; external chat members are
+              skipped (Presence.Read.All, User.ReadBasic.All)
+  --teams     teams, channels, read --team (Team.ReadBasic.All,
+              Channel.ReadBasic.All, ChannelMessage.Read.All)
+By default search scans recent messages of your recent chats (Chat.Read).
 
 Flags come before positional arguments.`)
 }
@@ -65,6 +74,8 @@ func main() {
 		"read":     cmdRead,
 		"search":   cmdSearch,
 		"presence": cmdPresence,
+		"teams":    cmdTeams,
+		"channels": cmdChannels,
 	}
 	cmd, ok := cmds[os.Args[1]]
 	if !ok {
@@ -159,13 +170,21 @@ func cmdLogin(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
 	deep := fs.Bool("deep", false, "also request ChannelMessage.Read.All for server-side `search --deep`")
 	presence := fs.Bool("presence", false, "also request Presence.Read.All + User.ReadBasic.All for `presence`")
+	teams := fs.Bool("teams", false, "also request the teams and channels scopes for `teams`, `channels`, `read --team`")
 	fs.Parse(args)
 	auth, err := msauth.Load()
 	if err != nil {
 		return err
 	}
-	if !*deep && !*presence {
+	if !*deep && !*presence && !*teams {
 		return auth.Login(os.Stdout)
+	}
+	if *teams {
+		fmt.Println("Enabling teams and channels: requests Team.ReadBasic.All,")
+		fmt.Println("Channel.ReadBasic.All and ChannelMessage.Read.All (may need admin approval).")
+		if err := auth.SetTeams(true); err != nil {
+			return err
+		}
 	}
 	if *deep {
 		fmt.Println("Enabling deep search: requests the broader ChannelMessage.Read.All")
@@ -231,12 +250,17 @@ func cmdChats(args []string) error {
 
 func cmdRead(args []string) error {
 	fs := flag.NewFlagSet("read", flag.ExitOnError)
-	maxN := fs.Int("max", 30, "maximum messages")
+	maxN := fs.Int("max", 30, "maximum messages (with --team: maximum posts, each with all replies)")
 	save := fs.String("save", "", "write transcript to this directory instead of stdout")
+	team := fs.String("team", "", "read a channel of this team (name or id) instead of a chat")
 	asJSON := fs.Bool("json", false, "raw JSON output")
 	fs.Parse(args)
 	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: teams-scan read [--max N] [--save DIR] <chat-id>")
+		return fmt.Errorf("usage: teams-scan read [--max N] [--save DIR] <chat-id>\n" +
+			"       teams-scan read --team <team> [--max N] [--save DIR] <channel>")
+	}
+	if *team != "" {
+		return readChannel(*team, fs.Arg(0), *maxN, *save, *asJSON)
 	}
 	c, err := client()
 	if err != nil {
@@ -418,4 +442,108 @@ func dedupePeople(people []graph.Person) []graph.Person {
 		out = append(out, p)
 	}
 	return out
+}
+
+// teamsClient returns a Graph client after it checks that the teams feature
+// is enabled.
+func teamsClient() (*graph.Client, error) {
+	auth, err := msauth.Load()
+	if err != nil {
+		return nil, err
+	}
+	if !auth.Config().Teams {
+		return nil, fmt.Errorf("teams and channels are not enabled - run `teams-scan login --teams` " +
+			"once to grant the permissions, then retry")
+	}
+	return graph.New(auth), nil
+}
+
+func cmdTeams(args []string) error {
+	fs := flag.NewFlagSet("teams", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "raw JSON output")
+	fs.Parse(args)
+	c, err := teamsClient()
+	if err != nil {
+		return err
+	}
+	teams, err := c.JoinedTeams()
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(teams)
+	}
+	render.Teams(os.Stdout, teams)
+	return nil
+}
+
+func cmdChannels(args []string) error {
+	fs := flag.NewFlagSet("channels", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "raw JSON output")
+	fs.Parse(args)
+	if fs.NArg() > 1 {
+		return fmt.Errorf("usage: teams-scan channels [--json] [team]")
+	}
+	c, err := teamsClient()
+	if err != nil {
+		return err
+	}
+	var teams []graph.Team
+	if fs.NArg() == 1 {
+		t, err := c.ResolveTeam(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		teams = []graph.Team{*t}
+	} else if teams, err = c.JoinedTeams(); err != nil {
+		return err
+	}
+	var groups []graph.TeamChannels
+	for _, t := range teams {
+		chans, err := c.Channels(t.ID)
+		if err != nil {
+			return fmt.Errorf("channels of %q: %w", t.DisplayName, err)
+		}
+		groups = append(groups, graph.TeamChannels{Team: t, Channels: chans})
+	}
+	if *asJSON {
+		return printJSON(groups)
+	}
+	render.Channels(os.Stdout, groups)
+	return nil
+}
+
+// readChannel prints (or saves) the posts of a team channel with their
+// reply threads.
+func readChannel(teamKey, channelKey string, maxN int, save string, asJSON bool) error {
+	c, err := teamsClient()
+	if err != nil {
+		return err
+	}
+	team, err := c.ResolveTeam(teamKey)
+	if err != nil {
+		return err
+	}
+	channel, err := c.ResolveChannel(team.ID, channelKey)
+	if err != nil {
+		return err
+	}
+	posts, err := c.ChannelPosts(team.ID, channel.ID, maxN)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printJSON(posts)
+	}
+	md := render.ChannelThread(team.DisplayName, channel.DisplayName, posts)
+	if save != "" {
+		path, err := render.Save(save, render.Today(), team.DisplayName+"-"+channel.DisplayName, md)
+		if err != nil {
+			return err
+		}
+		fmt.Println("saved:", path)
+		return nil
+	}
+	fmt.Print(md)
+	return nil
 }

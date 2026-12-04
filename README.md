@@ -1,8 +1,9 @@
 # teams-scan
 
-Let Claude Code (or any LLM CLI assistant) read your Microsoft Teams chats:
-on-demand, read-only access from the command line - "what did I discuss
-with X", "pull up that chat", "search my chats for Y". Stdout-first
+Let Claude Code (or any LLM CLI assistant) read your Microsoft Teams chats
+and channels: on-demand, read-only access from the command line - "what
+did I discuss with X", "pull up that chat", "search my chats for Y",
+"what's new in the devops channel", "who is online". Stdout-first
 markdown, backed by the Microsoft Graph API; no IT ticket or admin
 approval required in most tenants (`teams-scan setup` registers its own
 least-privilege app).
@@ -21,6 +22,10 @@ teams-scan search [--deep] <query>     search your chat messages
 teams-scan presence <mail|id> ...      status snapshot of colleagues
 teams-scan presence --chat <chat-id>   status of the internal members of one chat
 teams-scan presence --org              status of everyone in your organization
+teams-scan teams                       list the teams you are a member of
+teams-scan channels [team]             list the channels of one team, or of all teams
+teams-scan read --team <team> <channel> a channel's posts with their reply threads
+teams-scan version                     print the version (also --version)
 ```
 
 All read commands accept `--json`.
@@ -50,6 +55,23 @@ starts with the most reachable people.
 - Presence is opt-in. Run `teams-scan login --presence` once. It adds
   `Presence.Read.All` and `User.ReadBasic.All`. If you already gave
   consent, the session updates without a new sign-in.
+
+### Teams and channels
+
+`teams-scan teams` lists the teams you are a member of.
+`teams-scan channels` lists their channels. With a team argument, it
+lists the channels of that team only. `teams-scan read --team <team>
+<channel>` shows the newest posts of a channel, oldest first. Each post
+shows its subject and its complete reply thread. `--max` sets the number
+of posts.
+
+Give a team or a channel by name or by id. A name match ignores case, and
+an unambiguous prefix is enough: `teams-scan read --team dev General`.
+
+Teams and channels are opt-in. Run `teams-scan login --teams` once. It
+adds `Team.ReadBasic.All`, `Channel.ReadBasic.All` and
+`ChannelMessage.Read.All`. The last one is shared with deep search and
+may need admin approval.
 
 ## Install
 
@@ -112,7 +134,9 @@ registrations* → *New registration*:
 - *API permissions* → *Microsoft Graph* → *Delegated* → add `Chat.Read`
   (`User.Read` and `offline_access` come in at sign-in). For deep search,
   also add `ChannelMessage.Read.All` and grant admin consent. For
-  presence, also add `Presence.Read.All` and `User.ReadBasic.All`.
+  presence, also add `Presence.Read.All` and `User.ReadBasic.All`. For
+  teams and channels, also add `Team.ReadBasic.All`,
+  `Channel.ReadBasic.All` and `ChannelMessage.Read.All`.
 
 Then:
 
@@ -136,6 +160,8 @@ works in any session.
   token can never carry it.
 - Presence is opt-in for the same reason. Its two scopes read the status
   and the basic profile of all users in the organization.
+- Teams and channels are opt-in too. Their scopes read the names of your
+  teams and channels and the posts of all channels you can see.
 - Sessions: a tenant with an MFA sign-in-frequency policy ends the
   session when the MFA expires (`AADSTS50078`). Run `teams-scan login`
   again. The login keeps the opt-in scopes from the config.

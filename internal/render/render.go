@@ -42,26 +42,140 @@ func Messages(chat *graph.Chat, self string, msgs []graph.ChatMessage) string {
 	}
 	fmt.Fprintf(&b, "# Teams chat: %s (%d messages)\n\n", title, len(msgs))
 	for _, m := range msgs {
-		text := HTMLToText(m.Body.Content)
-		if m.Body.ContentType == "text" {
-			text = strings.TrimSpace(m.Body.Content)
+		writeMessage(&b, m, "") // empty system/heartbeat entries are skipped
+	}
+	return b.String()
+}
+
+// messageText returns a message body as plain text.
+func messageText(m graph.ChatMessage) string {
+	if m.Body.ContentType == "text" {
+		return strings.TrimSpace(m.Body.Content)
+	}
+	return HTMLToText(m.Body.Content)
+}
+
+// writeMessage renders one message: sender and time, text, attachments. Each
+// line gets the given prefix ("> " quotes a reply). A message without text
+// and attachments is skipped; the result reports whether it was written.
+func writeMessage(b *strings.Builder, m graph.ChatMessage, prefix string) bool {
+	text := messageText(m)
+	if text == "" && len(m.Attachments) == 0 {
+		return false
+	}
+	lines := []string{fmt.Sprintf("**%s** · %s", m.SenderName(), m.Created.Local().Format(timeFmt))}
+	if text != "" {
+		lines = append(lines, strings.Split(text, "\n")...)
+	}
+	for _, a := range m.Attachments {
+		name := a.Name
+		if name == "" {
+			name = a.ContentType
 		}
-		if text == "" && len(m.Attachments) == 0 {
-			continue // skip empty system/heartbeat entries
-		}
-		fmt.Fprintf(&b, "**%s** · %s\n", m.SenderName(), m.Created.Local().Format(timeFmt))
-		if text != "" {
-			b.WriteString(text)
-			b.WriteString("\n")
-		}
-		for _, a := range m.Attachments {
-			name := a.Name
-			if name == "" {
-				name = a.ContentType
-			}
-			fmt.Fprintf(&b, "[attachment: %s]\n", name)
-		}
+		lines = append(lines, fmt.Sprintf("[attachment: %s]", name))
+	}
+	for _, ln := range lines {
+		b.WriteString(strings.TrimRight(prefix+ln, " "))
 		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+	return true
+}
+
+// oneLine collapses whitespace and shortens s to n runes for list output.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > n {
+		return string([]rune(s)[:n]) + "…"
+	}
+	return s
+}
+
+// Teams prints one line per team: name and description (left out when it
+// only repeats the name).
+func Teams(w io.Writer, teams []graph.Team) {
+	if len(teams) == 0 {
+		fmt.Fprintln(w, "no teams")
+		return
+	}
+	width := 0
+	for _, t := range teams {
+		width = max(width, utf8.RuneCountInString(t.DisplayName))
+	}
+	width = min(width, 32)
+	for _, t := range teams {
+		desc := oneLine(t.Description, 80)
+		if strings.EqualFold(desc, t.DisplayName) {
+			desc = ""
+		}
+		if t.IsArchived {
+			desc = strings.TrimSpace("(archived) " + desc)
+		}
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%-*s  %s", width, t.DisplayName, desc), " "))
+	}
+}
+
+// Channels prints the channels of one or more teams. With more than one
+// team, channels are grouped under the team name.
+func Channels(w io.Writer, groups []graph.TeamChannels) {
+	if len(groups) == 0 {
+		fmt.Fprintln(w, "no teams")
+		return
+	}
+	indent := ""
+	if len(groups) > 1 {
+		indent = "  "
+	}
+	for gi, g := range groups {
+		if len(groups) > 1 {
+			if gi > 0 {
+				fmt.Fprintln(w)
+			}
+			fmt.Fprintln(w, g.Team.DisplayName)
+		}
+		if len(g.Channels) == 0 {
+			fmt.Fprintln(w, indent+"no channels")
+			continue
+		}
+		width := 0
+		for _, ch := range g.Channels {
+			width = max(width, utf8.RuneCountInString(ch.DisplayName))
+		}
+		width = min(width, 32)
+		for _, ch := range g.Channels {
+			var extra []string
+			if t := ch.MembershipType; t != "" && t != "standard" {
+				extra = append(extra, "("+t+")")
+			}
+			// A General channel repeats the team description; skip that.
+			if d := oneLine(ch.Description, 80); d != "" && !strings.EqualFold(d, oneLine(g.Team.Description, 80)) {
+				extra = append(extra, d)
+			}
+			line := fmt.Sprintf("%s%-*s  %s", indent, width, ch.DisplayName, strings.Join(extra, " "))
+			fmt.Fprintln(w, strings.TrimRight(line, " "))
+		}
+	}
+}
+
+// ChannelThread renders the posts of a channel (oldest first) as markdown:
+// each post with its subject, then its replies as quotes.
+func ChannelThread(team, channel string, posts []graph.ChannelPost) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Teams channel: %s / %s (%d posts)\n\n", team, channel, len(posts))
+	for _, p := range posts {
+		if messageText(p.ChatMessage) == "" && len(p.Attachments) == 0 && len(p.Replies) == 0 {
+			continue // deleted or empty post without a thread
+		}
+		b.WriteString("---\n\n")
+		if s := strings.TrimSpace(p.Subject); s != "" {
+			fmt.Fprintf(&b, "## %s\n\n", s)
+		}
+		if !writeMessage(&b, p.ChatMessage, "") {
+			fmt.Fprintf(&b, "**%s** · %s\n(no text)\n\n", p.SenderName(), p.Created.Local().Format(timeFmt))
+		}
+		for _, r := range p.Replies {
+			writeMessage(&b, r, "> ")
+		}
 	}
 	return b.String()
 }
@@ -153,10 +267,13 @@ func HTMLToText(s string) string {
 	s = reBlockEnd.ReplaceAllString(s, "\n")
 	s = reTag.ReplaceAllString(s, "")
 	s = html.UnescapeString(s)
+	// Teams pads paragraphs with &nbsp;; treat it as a plain space so that
+	// padding-only lines become empty and collapse below.
+	s = strings.ReplaceAll(s, " ", " ")
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	lines := strings.Split(s, "\n")
 	for i, ln := range lines {
-		lines[i] = strings.TrimRight(ln, " \t")
+		lines[i] = strings.TrimRightFunc(ln, unicode.IsSpace)
 	}
 	s = strings.Join(lines, "\n")
 	s = reManyBlank.ReplaceAllString(s, "\n\n")

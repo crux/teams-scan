@@ -1,6 +1,6 @@
 ---
 name: teams-scan
-description: Read and search the user's Microsoft Teams chats and check colleagues' online status via the teams-scan CLI. Use when asked to check Teams chats, find a conversation, read a chat, search chat messages, or whether someone is online, available, or busy.
+description: Read and search the user's Microsoft Teams chats, list teams and channels, read channel posts, and check colleagues' online status via the teams-scan CLI. Use when asked to check Teams chats, find a conversation, read a chat or a channel, search chat messages, list teams or channels, or whether someone is online, available, or busy.
 ---
 
 <!--
@@ -46,6 +46,14 @@ teams-scan presence --org                 # everyone in the organization
     # are skipped (Graph would report them falsely as Offline).
     # Needs presence enabled once via `teams-scan login --presence`.
 
+teams-scan teams                          # teams you are a member of
+teams-scan channels ["TEAM"]              # channels of one team, or of all teams
+teams-scan read --team "TEAM" [--max N] "CHANNEL"
+    # newest N posts of a channel (default 30), oldest first; each post with
+    # its subject and full reply thread (replies quoted with "> ").
+    # TEAM / CHANNEL: name (case-insensitive, unambiguous prefix ok) or id.
+    # Needs teams enabled once via `teams-scan login --teams`.
+
 teams-scan chats | status | login | setup
 ```
 
@@ -63,6 +71,10 @@ All read commands accept `--json`.
 - "Is X online?" → `teams-scan presence "x@company"`. If only a name is
   known, find the address via `teams-scan presence --org --json` first.
 - "Who from that chat is around?" → `teams-scan presence --chat "<id>"`.
+- "Which teams / channels do I have?" → `teams-scan channels` (all teams
+  with their channels in one call).
+- "What's new in the devops channel?" → `teams-scan read --team devops
+  General`; use `--max` for more or fewer posts.
 
 ## Troubleshooting
 
@@ -72,5 +84,8 @@ All read commands accept `--json`.
   run `teams-scan login` again. Opt-in scopes stay enabled.
 - `deep search is not enabled` → run `teams-scan login --deep` once.
 - `presence is not enabled` → run `teams-scan login --presence` once.
+- `teams and channels are not enabled` → run `teams-scan login --teams` once.
+- `no team "x"` / `ambiguous` → the error lists the available names; retry
+  with one of them.
 - Default search only sees recent messages of recent chats; for older
   material use `--deep` (once enabled) or `read` the specific chat.
