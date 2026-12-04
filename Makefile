@@ -42,6 +42,11 @@ tidy: ## tidy go.mod / go.sum
 clean: ## remove build output
 	rm -rf bin dist
 
+# --- deploy (dev builds on your own machines, not a release) ------------
+
+deploy: check ## build the working tree onto the targets in deploy.conf (TARGET=name: one)
+	bash scripts/deploy.sh $(TARGET)
+
 # --- release -----------------------------------------------------------
 
 require-version:
@@ -59,4 +64,4 @@ publish: require-version ## create the GitHub release from dist/ (CI)
 tap: require-version ## write the Homebrew formula and push it to the tap (CI)
 	bash scripts/tap.sh "$(VERSION)"
 
-.PHONY: help build install check vet test fmt-check fmt tidy clean require-version release dist publish tap
+.PHONY: help build install check vet test fmt-check fmt tidy clean deploy require-version release dist publish tap

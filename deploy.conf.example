@@ -1,0 +1,22 @@
+# deploy.conf - where make deploy puts teams-scan. This example is in git.
+# Copy it to deploy.conf (not in git) and name your own targets.
+#
+# One [section] per target. The name is free: make deploy TARGET=name
+# deploys only that one, make deploy all of them in file order.
+#
+# method says how teams-scan gets there. scp is the only method for now:
+#   host      an ssh host alias. User, port and key stay in ~/.ssh/config.
+#   dir       the directory on the host: relative to its home directory,
+#             or absolute. It must exist.
+#   platform  os/arch of the host, as Go names it: linux/amd64,
+#             linux/arm64, darwin/arm64 or darwin/amd64.
+# scp builds the working tree for that platform, copies it to
+# DIR/teams-scan.new and renames it to DIR/teams-scan. So a job that
+# starts during the deploy runs the old or the new file, never a
+# half-copied one. Config and token on the host stay untouched.
+
+[example]
+method   = scp
+host     = myhost
+dir      = .local/bin
+platform = linux/amd64

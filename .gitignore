@@ -2,3 +2,5 @@
 .DS_Store
 /bin/
 /dist/
+# deploy targets: local, see deploy.conf.example
+deploy.conf

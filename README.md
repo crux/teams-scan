@@ -223,6 +223,28 @@ first in PATH. `which -a teams-scan` shows the order.
 `brew unlink teams-scan` lets the dev build win; `brew link teams-scan`
 switches back.
 
+### Deploy to your own machines
+
+`make deploy` puts the dev build on other machines of yours over ssh,
+without a release:
+
+```sh
+cp deploy.conf.example deploy.conf   # once; name your targets there
+make deploy                          # check, then build and copy to every target
+make deploy TARGET=devbox            # only one target
+```
+
+Each target in `deploy.conf` names an ssh host, a directory and the
+platform (`linux/amd64`, for example). `deploy.conf` stays local; git
+ignores it. The script builds the working tree for each platform with
+the release flags, but keeps Go's own version stamp. So `teams-scan
+--version` on the target shows the commit, and `+dirty` for uncommitted
+changes. It copies the binary to `teams-scan.new` and renames it over
+`teams-scan`. A job that starts during the deploy thus runs the old or
+the new file, never a half-copied one. A target that already has the
+same binary is left alone. Config and token on the target stay
+untouched.
+
 ## Releasing
 
 For maintainers. Releases come only from CI.
