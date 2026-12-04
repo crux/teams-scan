@@ -120,12 +120,14 @@ complete. It does not prove where the file comes from.
 
 ## Platform support
 
-Releases ship macOS archives, for Apple Silicon and Intel.
+Releases ship archives for macOS (Apple Silicon and Intel) and for Linux
+on x86-64. Linux x86-64 was tested on Fedora 45, including the
+device-code login on a machine without a browser.
 
-**Linux and Windows: not released yet.** The code is pure Go, without
-CGO and without platform-specific calls, so both build and are expected
-to work. They are not tested on real hardware, so no archives ship for
-them. Install with `go install` there. On Windows, note that
+**Linux arm64 and Windows: not released yet.** The code is pure Go,
+without CGO and without platform-specific calls, so both build and are
+expected to work. They are not tested on real hardware, so no archives
+ship for them. Install with `go install` there. On Windows, note that
 `~/.teams-scan/token.json` relies on the permissions of your user
 profile; the Unix mode `0600` has no effect on that system.
 
@@ -172,15 +174,22 @@ works in any session.
 
 ## Security model
 
-- Delegated `Chat.Read` only by default: the cached token cannot exceed
-  reading the signed-in user's own chats.
-- Deep search is strictly opt-in because `ChannelMessage.Read.All` is a
-  much broader, admin-consented permission. If you never enable it, the
-  token can never carry it.
-- Presence is opt-in for the same reason. Its two scopes read the status
+- Delegated permissions only: a token acts as the signed-in user and
+  cannot read more than that user can.
+- By default teams-scan asks only for `Chat.Read`. Deep search, presence,
+  and teams and channels are opt-in, because their permissions reach
+  further: `ChannelMessage.Read.All` reads the posts of all channels you
+  can see, `Presence.Read.All` and `User.ReadBasic.All` read the status
   and the basic profile of all users in the organization.
-- Teams and channels are opt-in too. Their scopes read the names of your
-  teams and channels and the posts of all channels you can see.
+- The opt-in flags decide what teams-scan asks for, not what a token
+  carries. Microsoft puts every permission that you consented to for the
+  app registration into each token, on every machine. Example: after
+  `login --deep` on one machine, a token on a second machine also carries
+  `ChannelMessage.Read.All`, even when its config does not enable deep
+  search. To limit an unattended machine, give it its own app
+  registration (`teams-scan setup --name <other-name>` on that machine)
+  and enable only what it needs there. `Chat.Read` is always part of the
+  sign-in.
 - Sessions: a tenant with an MFA sign-in-frequency policy ends the
   session when the MFA expires (`AADSTS50078`). Run `teams-scan login`
   again. The login keeps the opt-in scopes from the config.
