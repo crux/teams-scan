@@ -28,7 +28,7 @@ func Chats(w io.Writer, chats []graph.Chat, self string) {
 	}
 	for i, c := range chats {
 		fmt.Fprintf(w, "%2d. [%s] %-9s %s\n",
-			i+1, c.Updated.Local().Format(timeFmt), "("+c.ChatType+")", c.Label(self))
+			i+1, c.LastActivity().Local().Format(timeFmt), "("+c.ChatType+")", c.Label(self))
 		fmt.Fprintf(w, "    id: %s\n", c.ID)
 	}
 }

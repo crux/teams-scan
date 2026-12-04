@@ -20,15 +20,28 @@ type Chat struct {
 	ID       string       `json:"id"`
 	Topic    string       `json:"topic"`
 	ChatType string       `json:"chatType"`
-	Updated  time.Time    `json:"lastUpdatedDateTime"`
+	Updated  time.Time    `json:"lastUpdatedDateTime"` // last change of chat properties
 	Members  []ChatMember `json:"members"`
+	// LastMessage is the newest message (from $expand=lastMessagePreview).
+	LastMessage *struct {
+		Created time.Time `json:"createdDateTime"`
+	} `json:"lastMessagePreview,omitempty"`
+}
+
+// LastActivity returns the time of the newest message. It falls back to
+// the last property change for a chat without messages.
+func (c Chat) LastActivity() time.Time {
+	if c.LastMessage != nil && !c.LastMessage.Created.IsZero() {
+		return c.LastMessage.Created
+	}
+	return c.Updated
 }
 
 // Label returns a human name for the chat: its topic if set, otherwise the
 // member names joined (excluding self when selfName is provided).
 func (c Chat) Label(selfName string) string {
-	if strings.TrimSpace(c.Topic) != "" {
-		return c.Topic
+	if t := strings.TrimSpace(c.Topic); t != "" {
+		return t
 	}
 	var names []string
 	for _, m := range c.Members {
@@ -91,13 +104,16 @@ func (m ChatMessage) SenderName() string {
 	return "(unknown)"
 }
 
-// Chats lists the user's chats, most-recently-updated first.
+// Chats lists the user's chats, newest message first. Graph sorts on the
+// server, so --max N returns the N most recent chats, not N arbitrary ones.
 func (c *Client) Chats(maxN int) ([]Chat, error) {
 	if maxN <= 0 {
 		maxN = 25
 	}
 	var out []Chat
-	next := "/me/chats?$expand=members&$top=" + strconv.Itoa(min(maxN, 50))
+	next := "/me/chats?$expand=members,lastMessagePreview" +
+		"&$orderby=" + url.QueryEscape("lastMessagePreview/createdDateTime desc") +
+		"&$top=" + strconv.Itoa(min(maxN, 50))
 	for next != "" && len(out) < maxN {
 		var page struct {
 			Value []Chat `json:"value"`
@@ -112,7 +128,6 @@ func (c *Client) Chats(maxN int) ([]Chat, error) {
 	if len(out) > maxN {
 		out = out[:maxN]
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
 	return out, nil
 }
 

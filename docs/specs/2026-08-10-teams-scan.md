@@ -20,9 +20,14 @@ architecture, auth model, and on-demand/no-mirror philosophy.
 `setup` / `login` / `status` (identical machinery to outlook-scan),
 plus:
 
-- `chats [--max N]` - list chats via `/me/chats?$expand=members`,
-  most-recently-updated first. 1:1 chats labelled by the other member,
-  group/meeting chats by topic.
+- `chats [--max N]` - list chats via
+  `/me/chats?$expand=members,lastMessagePreview`, newest message first.
+  Graph sorts on the server (`$orderby=lastMessagePreview/createdDateTime
+  desc`), so `--max N` returns the N most recent chats. The date shown is
+  the time of the last message. (Fixed 2026-12-04: the client sorted only
+  the first N chats from the API, by `lastUpdatedDateTime`, which is the
+  last change of the chat properties, not the last message.) 1:1 chats
+  labelled by the other member, group/meeting chats by topic.
 - `read [--save DIR] <chat-id>` - `/me/chats/{id}/messages`, rendered
   chronologically; HTML bodies converted to text; attachments noted.
 - `search [--deep] <query>` - see below.
